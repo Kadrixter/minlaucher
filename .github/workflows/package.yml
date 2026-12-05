@@ -1,0 +1,54 @@
+name: Package installers
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          modules: qtsvg
+      - name: Configure
+        run: cmake -S . -B build -A x64
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Stage application
+        run: cmake --install build --config Release --prefix dist/windows
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Create Windows installer
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\MiniLauncher.iss'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniLauncher-Windows-Setup
+          path: dist/MiniLauncher-Setup.exe
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes build-essential cmake ninja-build qt6-base-dev qt6-svg-dev libgl1-mesa-dev curl file
+      - name: Build AppImage
+        run: bash packaging/build-appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniLauncher-Linux-AppImage
+          path: dist/MiniLauncher-x86_64.AppImage
+          if-no-files-found: error

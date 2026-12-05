@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=MiniLauncher
+Comment=Launcher Minecrafta
+Exec=MiniLauncher
+Icon=minilauncher
+Categories=Game;Utility;
+Terminal=false
+StartupNotify=true

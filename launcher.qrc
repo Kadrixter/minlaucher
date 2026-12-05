@@ -1,0 +1,8 @@
+<RCC>
+    <qresource prefix="/launcher">
+        <file alias="splashes.json">splashes.json</file>
+        <file alias="PixelifySans.ttf">assets/PixelifySans.ttf</file>
+        <file alias="OFL.txt">assets/OFL.txt</file>
+        <file alias="minilauncher.svg">assets/minilauncher.svg</file>
+    </qresource>
+</RCC>
