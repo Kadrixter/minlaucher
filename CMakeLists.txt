@@ -12,6 +12,8 @@ endif()
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets Network Svg)
 qt_standard_project_setup()
+# Zasoby (czcionka, ikona, splashe) z launcher.qrc muszą być wkompilowane.
+set(CMAKE_AUTORCC ON)
 
 qt_add_executable(MiniLauncher
     main.cpp
@@ -21,8 +23,17 @@ qt_add_executable(MiniLauncher
     microsoftauth.cpp
     vanillainstaller.h
     vanillainstaller.cpp
+    quicklaunch.cpp
+    performance.h
+    performance.cpp
+    usermods.h
+    usermods.cpp
+    addmods.cpp
     launcher.qrc
 )
+
+# Aplikacja okienkowa, bez dodatkowego okna konsoli.
+set_target_properties(MiniLauncher PROPERTIES WIN32_EXECUTABLE TRUE)
 
 target_link_libraries(MiniLauncher PRIVATE
     Qt6::Widgets

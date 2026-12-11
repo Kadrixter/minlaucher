@@ -1,4 +1,5 @@
 #include "launcher.h"
+#include "performance.h"
 
 #include "vanillainstaller.h"
 #include "microsoftauth.h"
@@ -441,7 +442,9 @@ Launcher::Launcher(QWidget *parent)
     playButton->setObjectName("playButton");
     playButton->setMinimumHeight(52);
     playButton->setCursor(Qt::PointingHandCursor);
-    playButton->setToolTip("Uruchom grę (Enter w polu nicku)");
+    playButton->setToolTip(
+        "Uruchom grę (Enter w polu nicku).\n"
+        "Shift+klik: pełne sprawdzenie plików i aktualizacja modów.");
     progressBar = new QProgressBar(this);
     progressBar->setObjectName("gameProgress");
     progressBar->setRange(0, 100);
@@ -526,6 +529,20 @@ Launcher::Launcher(QWidget *parent)
     fabricOptionsLayout->addWidget(performanceModsCheck);
     fabricOptionsLayout->addLayout(modpackButtons);
     fabricOptionsLayout->addWidget(modpackLabel);
+    auto *userModsRow = new QHBoxLayout;
+    addModsButton = new QPushButton("Dodaj mody z pliku (.jar)", this);
+    addModsButton->setObjectName("secondaryButton");
+    addModsButton->setMinimumHeight(32);
+    addModsButton->setCursor(Qt::PointingHandCursor);
+    addModsButton->setToolTip(
+        "Skopiuj wybrane mody do folderu mods. Launcher zapamięta je jako\n"
+        "Twoje i nigdy ich nie usunie ani nie nadpisze przy aktualizacji\n"
+        "paczki lub modów wydajnościowych.");
+    userModsLabel = new QLabel(this);
+    userModsLabel->setObjectName("mutedLabel");
+    userModsRow->addWidget(addModsButton, 1);
+    userModsRow->addWidget(userModsLabel);
+    fabricOptionsLayout->addLayout(userModsRow);
     fabricOptionsContainer->hide();
     closeAfterLaunchCheck =
         new QCheckBox("Schowaj launcher do zasobnika po starcie gry", this);
@@ -724,6 +741,8 @@ Launcher::Launcher(QWidget *parent)
         setModpackPath(path);
         scheduleSettingsSave();
     });
+    connect(addModsButton, &QPushButton::clicked,
+            this, &Launcher::addModsFromFiles);
     connect(clearModpackButton, &QPushButton::clicked, this, [this]() {
         setModpackPath(QString());
         scheduleSettingsSave();
@@ -947,6 +966,7 @@ void Launcher::loadSettings()
     performanceModsCheck->setChecked(
         settings.value("performanceMods").toBool(true));
     setModpackPath(settings.value("modpackPath").toString());
+    updateUserModsLabel();
     fabricOptionsContainer->setVisible(fabricCheck->isChecked());
     closeAfterLaunchCheck->setChecked(
         settings.value("closeAfterLaunch").toBool(false));
@@ -1135,29 +1155,59 @@ void Launcher::applyTheme()
         "border-right: 2px solid @edgeDark@; width: 14px; height: 20px; "
         "margin: -6px 0; border-radius: 0; }"
         "QSlider::handle:horizontal:hover { background: @accent@; }"
-        "QPushButton { color: @fg@; background: @panel@; "
-        "border-top: 2px solid @edgeLight@; "
-        "border-left: 2px solid @edgeLight@; "
-        "border-bottom: 2px solid @edgeDark@; "
-        "border-right: 2px solid @edgeDark@; border-radius: 0; "
-        "padding: 6px 12px; font-weight: 600; }"
-        "QPushButton:hover { border-color: @accent@; }"
-        "QPushButton:focus { border: 2px solid @accent@; }"
-        "QPushButton:pressed { padding-top: 8px; padding-bottom: 4px; }"
+        // Przyciski jak klocki: gruba dolna krawędź to "grubość" przycisku.
+        // Po wciśnięciu krawędź chudnie, a margines z góry rośnie o tyle
+        // samo, więc przycisk zapada się w miejscu, nic wokół nie skacze.
+        "QPushButton { color: @fg@; "
+        "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+        "stop:0 @btnTop@, stop:1 @btnBottom@); "
+        "border: 2px solid @edgeDark@; border-bottom: 5px solid @edgeDark@; "
+        "border-radius: 4px; margin-top: 0; "
+        "padding: 5px 12px 4px 12px; font-weight: 700; }"
+        "QPushButton:hover { color: @accent@; border-color: @accent@; "
+        "border-bottom-color: @accentDark@; "
+        "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+        "stop:0 @btnHoverTop@, stop:1 @btnTop@); }"
+        "QPushButton:focus { border-color: @accent@; "
+        "border-bottom-color: @accentDark@; }"
+        "QPushButton:pressed { margin-top: 3px; "
+        "border-bottom: 2px solid @accentDark@; "
+        "background: @btnBottom@; }"
         "QPushButton:disabled { color: @muted@; background: @input@; "
-        "border-color: @edgeDark@; }"
+        "border-color: @edgeDark@; margin-top: 3px; "
+        "border-bottom: 2px solid @edgeDark@; }"
         "QPushButton#secondaryButton { font-size: 11px; }"
-        "QPushButton#themeButton { min-width: 94px; font-size: 11px; }"
-        "QPushButton#folderButton { padding: 5px 6px; font-size: 11px; }"
-        "QPushButton#recentButton { padding: 4px 6px; font-size: 10px; }"
-        "QPushButton#playButton { color: @input@; background: @accent@; "
-        "border: 0; padding: 11px 14px; font-family: '@pixelFont@'; "
-        "font-size: 19px; font-weight: 700; }"
-        "QPushButton#playButton:hover { border: 2px solid @fg@; }"
+        "QPushButton#themeButton { min-width: 94px; font-size: 11px; "
+        "font-family: '@pixelFont@'; }"
+        "QPushButton#folderButton { padding: 4px 6px 3px 6px; "
+        "font-size: 11px; }"
+        "QPushButton#recentButton { padding: 2px 9px 1px 9px; "
+        "font-size: 10px; border-radius: 9px; "
+        "border-bottom-width: 4px; }"
+        "QPushButton#recentButton:pressed { margin-top: 2px; "
+        "border-bottom-width: 2px; }"
+        "QPushButton#playButton { color: @onAccent@; "
+        "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+        "stop:0 @accentLight@, stop:1 @accent@); "
+        "border: 2px solid @accentDark@; border-bottom: 7px solid @accentDark@; "
+        "border-radius: 6px; padding: 8px 14px 6px 14px; "
+        "font-family: '@pixelFont@'; font-size: 19px; font-weight: 700; }"
+        "QPushButton#playButton:hover { color: @onAccent@; "
+        "border-color: @fg@; border-bottom-color: @accentDark@; "
+        "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+        "stop:0 @accentHover@, stop:1 @accentLight@); }"
+        "QPushButton#playButton:pressed { margin-top: 5px; "
+        "border-bottom: 2px solid @accentDark@; background: @accent@; }"
         "QPushButton#playButton:disabled { color: @muted@; "
-        "background: @track@; }"
-        "QPushButton#playButton:pressed { padding-top: 13px; "
-        "padding-bottom: 9px; }")
+        "background: @track@; border-color: @edgeDark@; margin-top: 5px; "
+        "border-bottom: 2px solid @edgeDark@; }")
+        .replace("@btnTop@", QColor(colors.panel).lighter(150).name())
+        .replace("@btnBottom@", colors.panel)
+        .replace("@btnHoverTop@", QColor(colors.panel).lighter(185).name())
+        .replace("@accentLight@", QColor(colors.accent).lighter(118).name())
+        .replace("@accentHover@", QColor(colors.accent).lighter(135).name())
+        .replace("@accentDark@", QColor(colors.accent).darker(175).name())
+        .replace("@onAccent@", colors.input)
         .replace("@fg@", colors.foreground)
         .replace("@pixelFont@",
                  pixelFontFamily.isEmpty() ? QStringLiteral("Segoe UI")
@@ -1206,13 +1256,6 @@ void Launcher::applyTheme()
         shadow->setOffset(3, 3);
         shadow->setColor(QColor(colors.edgeDark));
         brand->setGraphicsEffect(shadow);
-    }
-    if (playButton) {
-        auto *shadow = new QGraphicsDropShadowEffect(playButton);
-        shadow->setBlurRadius(0);
-        shadow->setOffset(0, 4);
-        shadow->setColor(QColor(colors.edgeDark));
-        playButton->setGraphicsEffect(shadow);
     }
     if (!pixelFontFamily.isEmpty() && ramValueLabel)
         ramValueLabel->setFont(QFont(pixelFontFamily, 21, QFont::Bold));
@@ -1688,6 +1731,7 @@ void Launcher::setControlsEnabled(bool enabled)
     fabricCheck->setEnabled(enabled);
     performanceModsCheck->setEnabled(enabled && selectedModpackPath.isEmpty());
     modpackButton->setEnabled(enabled);
+    addModsButton->setEnabled(enabled);
     clearModpackButton->setEnabled(enabled && !selectedModpackPath.isEmpty());
     closeAfterLaunchCheck->setEnabled(enabled);
     showSnapshotsCheck->setEnabled(enabled);
@@ -1764,7 +1808,10 @@ QString Launcher::gameOutputTail(int maxLines) const
     constexpr qint64 tailBytes = 16 * 1024;
     if (file.size() > tailBytes)
         file.seek(file.size() - tailBytes);
-    QStringList lines = QString::fromLocal8Bit(file.readAll())
+    QString text = QString::fromUtf8(file.readAll());
+    if (text.startsWith(QChar(0xFEFF)))
+        text.remove(0, 1);
+    QStringList lines = text
                             .split('\n', Qt::SkipEmptyParts);
     for (QString &line : lines) {
         if (line.endsWith('\r'))
@@ -1838,6 +1885,7 @@ void Launcher::launchMinecraft(const QString &program,
     QPointer<QProcess> processGuard(process);
     minecraftProcess = process;
     userRequestedGameStop = false;
+    Performance::preferHighPerformanceGpu(program);
     process->setProgram(program);
     process->setArguments(arguments);
     process->setWorkingDirectory(workingDirectory);
@@ -1846,11 +1894,19 @@ void Launcher::launchMinecraft(const QString &program,
     // w logs/latest.log).
     QDir().mkpath(QFileInfo(gameOutputLogPath).absolutePath());
     process->setProcessChannelMode(QProcess::MergedChannels);
-    process->setStandardOutputFile(gameOutputLogPath);
+    // Gra pisze w UTF-8 (patrz argumenty JVM). BOM na początku sprawia, że
+    // Notatnik i inne edytory nie zgadują kodowania i nie robią krzaków.
+    {
+        QFile log(gameOutputLogPath);
+        if (log.open(QIODevice::WriteOnly | QIODevice::Truncate))
+            log.write("\xEF\xBB\xBF");
+    }
+    process->setStandardOutputFile(gameOutputLogPath, QIODevice::Append);
 
     connect(process, &QProcess::started, this, [this, processGuard]() {
         if (processGuard != minecraftProcess)
             return;
+        Performance::raisePriority(processGuard->processId());
         const QString launchedVersion = versionBox->currentText();
         if (!launchedVersion.isEmpty()) {
             recentVersions.removeAll(launchedVersion);
@@ -1867,7 +1923,9 @@ void Launcher::launchMinecraft(const QString &program,
         playButton->setEnabled(true);
         accountButton->setEnabled(false);
         progressBar->hide();
-        setStatus("Minecraft działa. Kliknij „Zamknij MC”, aby go zakończyć.");
+        setStatus("Minecraft działa. Kliknij „Zamknij MC”, aby go zakończyć." +
+                  modsNote);
+        statusLabel->setToolTip(modsDetails.trimmed());
         if (closeAfterLaunchCheck->isChecked()) {
             saveSettings();
             runningHiddenForGame = true;
@@ -1909,6 +1967,8 @@ void Launcher::launchMinecraft(const QString &program,
                 : QString("Minecraft zakończył się błędem (kod %1).")
                       .arg(exitCode);
         setStatus(summary);
+        // Po awarii następny start robi pełne sprawdzenie plików i modów.
+        VanillaInstaller::invalidateQuickLaunch(gameDirectoryPath());
         // Po awarii pokazujemy launcher zamiast cicho się zamykać.
         if (runningHiddenForGame || !isVisible())
             restoreFromTray();
@@ -2296,22 +2356,32 @@ void Launcher::play()
         installer->installPerformanceMods(
             performanceModsCheck->isChecked());
     });
+    installer->setPerformanceModsEnabled(performanceModsCheck->isChecked());
+    installer->setForceFullCheck(
+        QApplication::keyboardModifiers().testFlag(Qt::ShiftModifier));
+    // Bez wyskakujących okienek: mody bez wersji dla tej wersji MC są po
+    // prostu pomijane, a podsumowanie trafia do paska statusu (pełna lista
+    // w podpowiedzi po najechaniu myszką).
+    modsNote.clear();
+    modsDetails.clear();
+    statusLabel->setToolTip(QString());
     connect(installer, &VanillaInstaller::modsUpdated, this,
             [this](const QStringList &mods) {
-        if (!mods.isEmpty()) {
-            QMessageBox::information(
-                this, "Zaktualizowano mody",
-                "Zainstalowano lub zaktualizowano:\n\n" + mods.join("\n"));
-        }
+        if (mods.isEmpty())
+            return;
+        modsNote += QString(" Mody: zaktualizowano %1.").arg(mods.size());
+        modsDetails += "Zainstalowano / zaktualizowano:\n" +
+                       mods.join("\n") + "\n\n";
     });
     connect(installer, &VanillaInstaller::modsSkipped, this,
-            [this](const QStringList &mods) {
-        if (!mods.isEmpty()) {
-            QMessageBox::information(
-                this, "Pominięte mody",
-                "Nie znaleziono zgodnej wersji tych modów na Modrinth:\n\n" +
-                    mods.join("\n"));
-        }
+            [this, version](const QStringList &mods) {
+        if (mods.isEmpty())
+            return;
+        modsNote += QString(" Pominięto %1 mod(y) bez wersji na %2.")
+                        .arg(mods.size())
+                        .arg(version);
+        modsDetails += "Brak wersji na " + version + " (pominięte):\n" +
+                       mods.join("\n") + "\n\n";
     });
     connect(installer, &VanillaInstaller::readyToLaunch, this,
             [this](const QString &program, const QStringList &arguments,

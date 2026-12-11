@@ -40,6 +40,12 @@ public:
 
     void start();
     void installPerformanceMods(bool install);
+    // Szybki start: gdy ta sama konfiguracja była w pełni sprawdzona
+    // niedawno, pomijamy sieć (Fabric, Modrinth) i liczenie sum plików.
+    void setPerformanceModsEnabled(bool enabled);
+    void setForceFullCheck(bool force);
+    bool usedQuickLaunch() const { return quickLaunched; }
+    static void invalidateQuickLaunch(const QString &gameDirectory);
 
 signals:
     void progressChanged(const QString &message);
@@ -108,7 +114,6 @@ private:
     bool hasFailed = false;
     bool awaitingModChoice = false;
     bool modChoiceMade = false;
-    bool nvidiaGpuDetected = false;
     bool performanceModsNeedUpdate = false;
     QString fabricLoaderVersion;
     QStringList updatedMods;
@@ -122,6 +127,11 @@ private:
     QHash<QString, HashCacheEntry> hashCache;
     bool hashCacheLoaded = false;
     bool hashCacheDirty = false;
+    bool performanceModsEnabled = true;
+    bool forceFullCheck = false;
+    bool quickLaunched = false;
+    bool usesNativeArchives = false;
+    mutable int javaMajorVersion = 0;
     qint64 downloadedBytes = 0;
     QElapsedTimer downloadClock;
     QElapsedTimer progressThrottle;
@@ -152,6 +162,11 @@ private:
                             const QString &classpath = QString()) const;
     QString javaExecutable(int requiredMajorVersion) const;
     QString buildClasspath() const;
+    QStringList requiredLibraryFiles(const QJsonObject &metadata) const;
+    bool tryQuickLaunch();
+    void rememberQuickLaunch();
+    QString quickLaunchKey() const;
+    static QString quickLaunchPath(const QString &gameDirectory);
     QStringList buildArguments(const QString &classpath) const;
     void extractNatives(const QVector<QString> &archives);
     void prepareVirtualAssets(const QJsonObject &assetIndex);
@@ -167,7 +182,6 @@ private:
                             const QString &label,
                             bool reportMissing);
     void finishModInstallation();
-    bool hasNvidiaGpu() const;
     QString hashCachePath() const;
     void loadHashCache();
     void saveHashCache();

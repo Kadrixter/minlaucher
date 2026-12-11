@@ -1,4 +1,6 @@
 #include "vanillainstaller.h"
+#include "performance.h"
+#include "usermods.h"
 
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -46,9 +48,10 @@ const QVector<PerformanceMod> &performanceMods()
         {"Entity Culling", "entityculling"},
         {"ModernFix", "modernfix"},
         {"ImmediatelyFast", "immediatelyfast"},
-        {"Nvidium", "nvidium"},
         {"Krypton", "krypton"},
-        {"C2ME", "c2me-fabric"},
+        {"ScalableLux", "scalablelux"},
+        {"More Culling", "moreculling"},
+        {"BadOptimizations", "badoptimizations"},
         {"Entity Model Features", "entity-model-features"},
         {"Entity Texture Features", "entitytexturefeatures"},
         {"3D Skin Layers", "3dskinlayers"},
@@ -152,6 +155,8 @@ VanillaInstaller::~VanillaInstaller()
 void VanillaInstaller::start()
 {
     if (useFabric && !modpackPath.isEmpty() && !loadModpackManifest())
+        return;
+    if (tryQuickLaunch())
         return;
 
     emit progressChanged("Pobieranie metadanych wersji " + version + "...");
@@ -603,6 +608,7 @@ void VanillaInstaller::prepareLibraries()
         return;
     }
 
+    usesNativeArchives = !nativeArchives.isEmpty();
     runDownloads(std::move(downloads),
                  [this, nativeArchives = std::move(nativeArchives)]() {
         extractNatives(nativeArchives);
@@ -1023,6 +1029,7 @@ QString VanillaInstaller::javaExecutable(int requiredMajorVersion) const
         bool ok = false;
         const int major = majorJavaVersion(output).toInt(&ok);
         if (ok && major >= requiredMajorVersion) {
+            javaMajorVersion = major;
 #ifdef Q_OS_WIN
             const QString javaw = QDir(QFileInfo(canonical).absolutePath())
                                       .filePath("javaw.exe");
@@ -1035,11 +1042,12 @@ QString VanillaInstaller::javaExecutable(int requiredMajorVersion) const
     return {};
 }
 
-QString VanillaInstaller::buildClasspath() const
+QStringList VanillaInstaller::requiredLibraryFiles(
+    const QJsonObject &metadata) const
 {
     QStringList entries;
     QSet<QString> uniqueEntries;
-    const QJsonArray libraries = versionMetadata.value("libraries").toArray();
+    const QJsonArray libraries = metadata.value("libraries").toArray();
     for (const QJsonValue &libraryValue : libraries) {
         const QJsonObject library = libraryValue.toObject();
         if (!isRuleAllowed(library.value("rules").toArray()))
@@ -1062,10 +1070,20 @@ QString VanillaInstaller::buildClasspath() const
         if (path.isEmpty())
             continue;
         const QString fullPath = QDir(gameDirectory).filePath(path);
-        if (QFileInfo::exists(fullPath) && !uniqueEntries.contains(fullPath)) {
+        if (!uniqueEntries.contains(fullPath)) {
             entries << fullPath;
             uniqueEntries.insert(fullPath);
         }
+    }
+    return entries;
+}
+
+QString VanillaInstaller::buildClasspath() const
+{
+    QStringList entries;
+    for (const QString &path : requiredLibraryFiles(versionMetadata)) {
+        if (QFileInfo::exists(path))
+            entries << path;
     }
     entries << clientJarPath;
 #ifdef Q_OS_WIN
@@ -1117,9 +1135,15 @@ QStringList VanillaInstaller::buildArguments(const QString &classpath) const
 {
     QStringList arguments{
         "-Xmx" + QString::number(ramGb) + "G",
-        "-Xms1G",
+        // Stała sterta: JVM nie powiększa jej w trakcie gry (to też przycina).
+        "-Xms" + QString::number(ramGb) + "G",
+        // Log4j pisze w UTF-8, więc reszta wyjścia też — inaczej polskie
+        // znaki z czatu lądują w logu jako krzaki (Ĺ‚ zamiast ł).
+        "-Dstdout.encoding=UTF-8",
+        "-Dstderr.encoding=UTF-8",
         "-Djava.library.path=" + QDir::toNativeSeparators(nativesDirectory)
     };
+    arguments << Performance::jvmArguments(javaMajorVersion);
 
     const QJsonObject argumentSets = versionMetadata.value("arguments").toObject();
     const QJsonArray jvmArguments = argumentSets.value("jvm").toArray();
@@ -1202,6 +1226,8 @@ void VanillaInstaller::finishInstallation()
     }
 
     saveHashCache();
+    if (!quickLaunched)
+        rememberQuickLaunch();
     emit progressChanged("Uruchamianie Minecrafta " + version + "...");
     emit readyToLaunch(java, arguments, gameDirectory);
 }
@@ -1227,6 +1253,8 @@ void VanillaInstaller::installModrinthPack()
     performanceDownloads.clear();
     modpackFilePaths.clear();
     queuedPaths.clear();
+    const QSet<QString> userProtected = UserMods::protectedPaths(gameDirectory);
+    const QSet<QString> userReplaced = UserMods::replacedPaths(gameDirectory);
     const QJsonArray files = modpackManifest.value("files").toArray();
     for (const QJsonValue &value : files) {
         const QJsonObject file = value.toObject();
@@ -1239,6 +1267,14 @@ void VanillaInstaller::installModrinthPack()
         if (path.isEmpty()) {
             fail("Manifest paczki zawiera nieprawidłową ścieżkę pliku.");
             return;
+        }
+        // Gracz podmienił ten mod na własną wersję — nie pobieramy go.
+        if (userReplaced.contains(path))
+            continue;
+        // Plik o tej nazwie należy do gracza — nie nadpisujemy go.
+        if (userProtected.contains(path)) {
+            modpackFilePaths << path;
+            continue;
         }
 
         const QByteArray sha1 =
@@ -1279,8 +1315,15 @@ void VanillaInstaller::installModrinthPack()
     emit progressChanged("Sprawdzanie plików modpacka...");
     QVector<Download> downloads = std::move(performanceDownloads);
     runDownloads(std::move(downloads), [this]() {
+        // Mody paczki trafiają do rejestru, więc przy nowej wersji paczki
+        // stare pliki (np. poprzedni Sodium) zostaną usunięte, a nie
+        // zdublowane. Reszta plików paczki (resourcepacki itd.) zostaje.
+        QStringList packMods;
+        QStringList packOther;
+        for (const QString &path : modpackFilePaths)
+            (path.startsWith("mods/") ? packMods : packOther) << path;
         if (applyModrinthOverrides() &&
-            syncPerformanceModFiles({}, modpackFilePaths))
+            syncPerformanceModFiles(packMods, packOther))
             finishInstallation();
     });
 }
@@ -1523,6 +1566,9 @@ bool VanillaInstaller::syncPerformanceModFiles(
             previouslyManaged << value.toString();
     }
 
+    // Mody dodane przez gracza przyciskiem „Dodaj mody z pliku” nigdy
+    // nie są usuwane, nawet jeśli kiedyś były w paczce.
+    const QSet<QString> userProtected = UserMods::protectedPaths(gameDirectory);
     QSet<QString> active;
     QSet<QString> keep;
     for (const QString &path : activeFiles)
@@ -1536,7 +1582,8 @@ bool VanillaInstaller::syncPerformanceModFiles(
             fail("Lista zainstalowanych modów zawiera nieprawidłową ścieżkę.");
             return false;
         }
-        if (active.contains(safePath) || keep.contains(safePath))
+        if (active.contains(safePath) || keep.contains(safePath) ||
+            userProtected.contains(safePath))
             continue;
 
         const QString filePath = QDir(gameDirectory).filePath(safePath);
@@ -1600,7 +1647,6 @@ void VanillaInstaller::resolvePerformanceMods()
     pendingModDependencies.clear();
     processedModProjects.clear();
     requestedModIndex = 0;
-    nvidiaGpuDetected = hasNvidiaGpu();
     emit progressChanged("Sprawdzanie modów na Modrinth...");
     resolveNextRequestedMod();
 }
@@ -1611,11 +1657,6 @@ void VanillaInstaller::resolveNextRequestedMod()
         return;
 
     const auto &mods = performanceMods();
-    while (requestedModIndex < mods.size() &&
-           mods.at(requestedModIndex).slug == "nvidium" &&
-           !nvidiaGpuDetected) {
-        ++requestedModIndex;
-    }
 
     if (requestedModIndex >= mods.size()) {
         resolveNextModDependency();
@@ -1839,6 +1880,14 @@ bool VanillaInstaller::addModrinthVersion(const QJsonObject &modVersion,
     downloadInfo.insert("sha1", QString::fromLatin1(sha1));
 
     const QString destination = QDir(gameDirectory).filePath(relativePath);
+    // Plik gracza (biała lista) albo mod, który gracz podmienił swoim —
+    // nie pobieramy i nie nadpisujemy.
+    if (UserMods::replacedPaths(gameDirectory).contains(relativePath))
+        return true;
+    if (UserMods::protectedPaths(gameDirectory).contains(relativePath)) {
+        selectedModFiles << filename;
+        return true;
+    }
     const bool fileExisted = QFileInfo::exists(destination);
     const bool alreadyCurrent = fileExisted &&
         cachedSha1(destination) == sha1.toLower();
@@ -1882,33 +1931,6 @@ void VanillaInstaller::finishModInstallation()
                 .arg(selectedModFiles.size()));
     }
     finishInstallation();
-}
-
-bool VanillaInstaller::hasNvidiaGpu() const
-{
-#ifdef Q_OS_WIN
-    DISPLAY_DEVICEA displayDevice{};
-    displayDevice.cb = sizeof(displayDevice);
-    for (DWORD index = 0; EnumDisplayDevicesA(nullptr, index, &displayDevice, 0);
-         ++index) {
-        const QString name = QString::fromLocal8Bit(displayDevice.DeviceString);
-        if (name.contains("NVIDIA", Qt::CaseInsensitive))
-            return true;
-        displayDevice = {};
-        displayDevice.cb = sizeof(displayDevice);
-    }
-#elif defined(Q_OS_LINUX)
-    if (QFileInfo::exists("/proc/driver/nvidia/version"))
-        return true;
-    QProcess process;
-    process.start("nvidia-smi", {"-L"});
-    if (process.waitForStarted(1000) && process.waitForFinished(3000) &&
-        process.exitStatus() == QProcess::NormalExit &&
-        process.exitCode() == 0) {
-        return !process.readAllStandardOutput().trimmed().isEmpty();
-    }
-#endif
-    return false;
 }
 
 QString VanillaInstaller::hashCachePath() const
