@@ -64,6 +64,8 @@ private:
     QPushButton *modpackButton = nullptr;
     QPushButton *clearModpackButton = nullptr;
     QLabel *modpackLabel = nullptr;
+    QPushButton *addModsButton = nullptr;
+    QLabel *userModsLabel = nullptr;
     QCheckBox *showSnapshotsCheck;
     QCheckBox *closeAfterLaunchCheck;
     QProgressBar *progressBar = nullptr;
@@ -110,6 +112,8 @@ private:
     QString selectedVersionUrl;
     QString selectedModpackPath;
     QString gameOutputLogPath;
+    QString modsNote;
+    QString modsDetails;
     bool runningHiddenForGame = false;
     bool introAnimationPlayed = false;
     bool userRequestedGameStop = false;
@@ -145,6 +149,8 @@ private:
     void updateAccountUi();
     void updateVersionInfo();
     void setModpackPath(const QString &path);
+    void addModsFromFiles();
+    void updateUserModsLabel();
     void openFolder(const QString &path, const QString &description);
     void handleMicrosoftLogin();
     bool loadCachedManifest();
