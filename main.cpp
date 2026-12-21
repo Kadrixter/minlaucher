@@ -8,6 +8,8 @@
 int main(int argc, char *argv[])
 {
     QApplication app(argc, argv);
+    QApplication::setApplicationName("Minlaucher");
+    QApplication::setApplicationVersion(QStringLiteral(MINLAUCHER_VERSION));
 
     // Tylko jedna kopia launchera naraz — dwie instancje pobierające te same
     // pliki do .minecraft mogłyby się nawzajem psuć.

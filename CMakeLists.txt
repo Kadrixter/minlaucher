@@ -1,6 +1,6 @@
 
 cmake_minimum_required(VERSION 3.21)
-project(MiniLauncher VERSION 1.0.0 LANGUAGES CXX)
+project(MiniLauncher VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,8 +29,19 @@ qt_add_executable(MiniLauncher
     usermods.h
     usermods.cpp
     addmods.cpp
+    updater.h
+    updater.cpp
     launcher.qrc
 )
+
+# Wersja aplikacji (porównywana z tagiem wydania na GitHubie przez updater).
+target_compile_definitions(MiniLauncher PRIVATE
+    MINLAUCHER_VERSION="${PROJECT_VERSION}")
+
+# Ikona pliku .exe (smocze jajko).
+if(WIN32)
+    target_sources(MiniLauncher PRIVATE minlaucher.rc)
+endif()
 
 # Aplikacja okienkowa, bez dodatkowego okna konsoli.
 set_target_properties(MiniLauncher PROPERTIES WIN32_EXECUTABLE TRUE)

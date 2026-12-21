@@ -1,5 +1,7 @@
 # Minlaucher
 
+<img src="assets/icon-preview.png" width="96" alt="Minlaucher icon">
+
 Your world. Your rules.
 
 Minlaucher is a lightweight Minecraft: Java Edition launcher with Fabric support. Pick a version, optionally enable Fabric, set how much RAM the game gets, and launch. No ads, no telemetry.
@@ -17,7 +19,12 @@ Minlaucher is a lightweight Minecraft: Java Edition launcher with Fabric support
 - **Modrinth modpacks (.mrpack)** with tracked files, so a new pack version replaces old mod files instead of duplicating them
 - **Add mods from file**: copies `.jar` mods into the `mods` folder and whitelists them, so pack and performance-mod updates never remove or overwrite them
 - **No pop-ups for skipped mods**: mods without a build for the selected version are skipped quietly and summarised in the status bar
+- **Automatic updates** from GitHub Releases: checked in the background on start and every 3 hours; a new version is downloaded, installed silently and the launcher restarts on its own (waits until the game is closed)
 - **UTF-8 game log**, so chat in other languages (e.g. Polish characters) stays readable
+
+**Download:** [MiniLauncher-Setup.exe](https://github.com/Kadrixter/minlaucher/releases/latest/download/MiniLauncher-Setup.exe) (Windows, installs per user, no admin needed)
+
+`tools/make_icon.py` regenerates the dragon egg icon (SVG + ICO).
 
 `tools/build_pack.py` rebuilds a `.mrpack` (remove / add / pin mods, refresh bundled configs) using the Modrinth API.
 

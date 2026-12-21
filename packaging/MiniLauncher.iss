@@ -1,27 +1,37 @@
-#define MyAppName "MiniLauncher"
-#define MyAppVersion "1.0.0"
-#define MyAppPublisher "MiniLauncher"
+#define MyAppName "Minlaucher"
+#ifndef MyAppVersion
+  #define MyAppVersion "1.1.0"
+#endif
+#define MyAppPublisher "Kadrixter"
 #define MyAppExeName "MiniLauncher.exe"
 
 [Setup]
 AppId={{A84A153B-AE6D-4BEC-B3D7-64E27105E823}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\MiniLauncher
+; Instalacja dla bieżącego użytkownika (bez UAC), żeby automatyczne
+; aktualizacje mogły instalować się po cichu.
+PrivilegesRequired=lowest
+DefaultDirName={autopf}\Minlaucher
 DefaultGroupName={#MyAppName}
+DisableProgramGroupPage=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
+SetupIconFile=..\assets\minlaucher.ico
+ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\dist
 OutputBaseFilename=MiniLauncher-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-PrivilegesRequired=admin
+CloseApplications=yes
+RestartApplications=no
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "polish"; MessagesFile: "compiler:Languages\Polish.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Utwórz skrót na pulpicie"; GroupDescription: "Dodatkowe skróty:"
@@ -30,8 +40,10 @@ Name: "desktopicon"; Description: "Utwórz skrót na pulpicie"; GroupDescription
 Source: "..\dist\windows\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\MiniLauncher"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\MiniLauncher"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{group}\Minlaucher"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\Minlaucher"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Uruchom MiniLauncher"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "Uruchom Minlaucher"; Flags: postinstall nowait skipifsilent
+; Cicha instalacja = automatyczna aktualizacja: od razu uruchom launchera ponownie.
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: WizardSilent

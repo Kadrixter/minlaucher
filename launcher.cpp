@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QCloseEvent>
+#include "updater.h"
 #include <QComboBox>
 #include <QDebug>
 #include <QDesktopServices>
@@ -299,6 +300,22 @@ Launcher::Launcher(QWidget *parent)
                    Qt::WindowCloseButtonHint |
                    Qt::MSWindowsFixedSizeDialogHint);
     setFixedSize(WindowWidth, WindowHeight);
+
+    // Aktualizacje z GitHuba: raz po starcie w tle, potem co 3 godziny.
+    auto *updater = new Updater(network, this);
+    updater->canRestartNow = [this]() {
+        const bool gameRunning = minecraftProcess &&
+                                 minecraftProcess->state() != QProcess::NotRunning;
+        return !gameRunning && !installer;
+    };
+    updater->beforeQuit = [this]() {
+        if (settingsSaveTimer)
+            settingsSaveTimer->stop();
+        saveSettings();
+        if (trayIcon)
+            trayIcon->hide();
+    };
+    updater->start();
     // Całe tło rysujemy sami z bufora, więc Qt nie musi go czyścić.
     setAttribute(Qt::WA_OpaquePaintEvent);
 

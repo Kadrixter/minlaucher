@@ -7,7 +7,7 @@ on:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   windows:
@@ -30,7 +30,13 @@ jobs:
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
       - name: Create Windows installer
-        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" packaging\MiniLauncher.iss'
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path CMakeLists.txt -Pattern 'project\(MiniLauncher VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$version") {
+            throw "Tag ${{ github.ref_name }} nie zgadza się z wersją w CMakeLists.txt ($version)"
+          }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DMyAppVersion=$version" packaging\MiniLauncher.iss
       - uses: actions/upload-artifact@v4
         with:
           name: MiniLauncher-Windows-Setup
@@ -52,3 +58,22 @@ jobs:
           name: MiniLauncher-Linux-AppImage
           path: dist/MiniLauncher-x86_64.AppImage
           if-no-files-found: error
+
+  release:
+    # Wydanie powstaje, gdy instalator Windows jest gotowy (AppImage, jeśli się zbudował).
+    if: always() && github.ref_type == 'tag' && needs.windows.result == 'success'
+    needs: [windows, linux]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" out/* \
+            --repo "${{ github.repository }}" \
+            --title "Minlaucher ${{ github.ref_name }}" \
+            --generate-notes --latest
