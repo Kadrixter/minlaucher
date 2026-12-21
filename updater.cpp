@@ -54,11 +54,37 @@ Updater::Updater(QNetworkAccessManager *network, QWidget *window)
 
 void Updater::start()
 {
-    QTimer::singleShot(FirstCheckDelayMs, this, &Updater::check);
+    QTimer::singleShot(FirstCheckDelayMs, this, [this]() {
+        if (autoCheck)
+            check();
+    });
     checkTimer = new QTimer(this);
     checkTimer->setInterval(CheckIntervalMs);
-    connect(checkTimer, &QTimer::timeout, this, &Updater::check);
+    connect(checkTimer, &QTimer::timeout, this, [this]() {
+        if (autoCheck)
+            check();
+    });
     checkTimer->start();
+}
+
+void Updater::setAutoCheck(bool enabled)
+{
+    autoCheck = enabled;
+}
+
+void Updater::checkNow()
+{
+    if (busy) {
+        if (dialog) {
+            dialog->show();
+            dialog->raise();
+        }
+        emit manualResult(QString("Aktualizacja do %1 już się pobiera.")
+                              .arg(newVersion));
+        return;
+    }
+    manualCheck = true;
+    check();
 }
 
 void Updater::check()
@@ -74,21 +100,34 @@ void Updater::check()
 void Updater::handleCheckReply(QNetworkReply *reply)
 {
     reply->deleteLater();
+    const bool manual = manualCheck;
+    manualCheck = false;
+    const auto report = [this, manual](const QString &message) {
+        if (manual)
+            emit manualResult(message);
+    };
     // Brak internetu albo limit API: po cichu, spróbujemy za 3 godziny.
-    if (reply->error() != QNetworkReply::NoError)
+    if (reply->error() != QNetworkReply::NoError) {
+        report("Nie udało się połączyć z GitHubem. Sprawdź internet "
+               "i spróbuj za chwilę.");
         return;
+    }
 
     const QJsonObject release = QJsonDocument::fromJson(reply->readAll()).object();
-    if (release.value("draft").toBool() || release.value("prerelease").toBool())
+    if (release.value("draft").toBool() || release.value("prerelease").toBool()) {
+        report("Masz najnowszą wersję :]");
         return;
+    }
     QString tag = release.value("tag_name").toString();
     if (tag.startsWith('v') || tag.startsWith('V'))
         tag.remove(0, 1);
     const QVersionNumber remote = QVersionNumber::fromString(tag);
     const QVersionNumber local =
         QVersionNumber::fromString(QCoreApplication::applicationVersion());
-    if (remote.isNull() || QVersionNumber::compare(remote, local) <= 0)
+    if (remote.isNull() || QVersionNumber::compare(remote, local) <= 0) {
+        report(QString("Masz najnowszą wersję (%1) :]").arg(local.toString()));
         return;
+    }
 
     QString assetUrl;
     QString assetName;
@@ -101,11 +140,15 @@ void Updater::handleCheckReply(QNetworkReply *reply)
             break;
         }
     }
-    if (assetUrl.isEmpty())
+    if (assetUrl.isEmpty()) {
+        report(QString("Wersja %1 jeszcze się buduje, spróbuj za kilka minut.")
+                   .arg(remote.toString()));
         return;
+    }
 
     busy = true;
     newVersion = remote.toString();
+    report(QString("Jest wersja %1, pobieram...").arg(newVersion));
     showDialog();
     download(assetUrl, assetName);
 }

@@ -16,6 +16,9 @@
 #include <QHBoxLayout>
 #include <QElapsedTimer>
 #include <QPixmap>
+#include <QPointer>
+
+#include "particles.h"
 
 class VanillaInstaller;
 class MicrosoftAuth;
@@ -30,6 +33,8 @@ class QHideEvent;
 class QEvent;
 class QProgressBar;
 class QSystemTrayIcon;
+class Updater;
+class SettingsDialog;
 
 class Launcher : public QWidget
 {
@@ -94,7 +99,12 @@ private:
     QTimer *skinLookupTimer = nullptr;
     QElapsedTimer gameSessionTimer;
     Theme theme = Theme::Overworld;
-    qreal decorationPhase = 0.0;
+    LookSettings look;
+    ParticleField particles;
+    QElapsedTimer particleClock;
+    Updater *updater = nullptr;
+    QPointer<SettingsDialog> settingsDialog;
+    bool autoUpdate = true;
     QPixmap backgroundCache;
     QString pixelFontFamily;
     quint64 skinLookupGeneration = 0;
@@ -126,7 +136,8 @@ private:
     void closeEvent(QCloseEvent *event) override;
     void applyTheme();
     void rebuildBackground();
-    QRect orbRect(int index, qreal phase) const;
+    void applyParticles();
+    void openSettings();
     void updateAnimationState();
     void loadSettings();
     void saveSettings();

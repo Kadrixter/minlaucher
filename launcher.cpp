@@ -9,6 +9,8 @@
 #include <QClipboard>
 #include <QCloseEvent>
 #include "updater.h"
+#include "background.h"
+#include "settingsdialog.h"
 #include <QComboBox>
 #include <QDebug>
 #include <QDesktopServices>
@@ -77,7 +79,6 @@ constexpr int MaxRecentVersions = 4;
 constexpr int MaxScreenshots = 4;
 constexpr int ThumbnailWidth = 80;
 constexpr int ThumbnailHeight = 50;
-constexpr int OrbCount = 7;
 
 struct RamCapacity
 {
@@ -302,7 +303,7 @@ Launcher::Launcher(QWidget *parent)
     setFixedSize(WindowWidth, WindowHeight);
 
     // Aktualizacje z GitHuba: raz po starcie w tle, potem co 3 godziny.
-    auto *updater = new Updater(network, this);
+    updater = new Updater(network, this);
     updater->canRestartNow = [this]() {
         const bool gameRunning = minecraftProcess &&
                                  minecraftProcess->state() != QProcess::NotRunning;
@@ -383,7 +384,14 @@ Launcher::Launcher(QWidget *parent)
     header->addWidget(logoLabel);
     header->addWidget(brand);
     header->addWidget(splashLabel, 1);
+    auto *settingsButton = new QPushButton("Ustawienia", this);
+    settingsButton->setObjectName("themeButton");
+    settingsButton->setToolTip("Wygląd, cząsteczki w tle i aktualizacje");
+    settingsButton->setMinimumHeight(34);
+    settingsButton->setCursor(Qt::PointingHandCursor);
+    themeButton->setProperty("isThemeButton", true);
     header->addWidget(themeButton, 0, Qt::AlignVCenter);
+    header->addWidget(settingsButton, 0, Qt::AlignVCenter);
 
     // ---------- Lewa kolumna: gracz, wersja, start ----------
     auto *gamePanel = new QFrame(this);
@@ -670,8 +678,12 @@ Launcher::Launcher(QWidget *parent)
     connect(themeButton, &QPushButton::clicked, this, [this]() {
         theme = static_cast<Theme>((static_cast<int>(theme) + 1) % 4);
         applyTheme();
+        if (settingsDialog)
+            settingsDialog->setTheme(static_cast<int>(theme));
         scheduleSettingsSave();
     });
+    connect(settingsButton, &QPushButton::clicked,
+            this, &Launcher::openSettings);
     connect(playButton, &QPushButton::pressed, this, [this]() {
         if (auto *shadow = qobject_cast<QGraphicsDropShadowEffect *>(
                 playButton->graphicsEffect())) {
@@ -686,17 +698,20 @@ Launcher::Launcher(QWidget *parent)
     });
 
     if (animationsEnabled()) {
+        // Cząsteczki w tle: ~30 klatek na sekundę (lecą wolno, więc to
+        // wystarcza i oszczędza CPU); odświeżamy tylko
+        // małe prostokąty wokół cząstek, a nie całe okno.
         decorationTimer = new QTimer(this);
-        decorationTimer->setInterval(50);
+        decorationTimer->setTimerType(Qt::PreciseTimer);
+        decorationTimer->setInterval(33);
         connect(decorationTimer, &QTimer::timeout, this, [this]() {
-            // Odświeżamy tylko małe prostokąty wokół "orbów" zamiast
-            // przerysowywać całe okno 20 razy na sekundę.
-            const qreal previousPhase = decorationPhase;
-            decorationPhase += 0.045;
-            for (int i = 0; i < OrbCount; ++i) {
-                update(orbRect(i, previousPhase)
-                           .united(orbRect(i, decorationPhase)));
-            }
+            const double dt =
+                qMin<qint64>(50, particleClock.restart()) / 1000.0;
+            const QRegion dirty = particles.step(dt);
+            if (!dirty.isEmpty())
+                update(dirty);
+            if (!particles.isActive())
+                decorationTimer->stop();
         });
     }
 
@@ -843,6 +858,11 @@ Launcher::Launcher(QWidget *parent)
     });
 
     loadSettings();
+    updater->setAutoCheck(autoUpdate);
+    connect(updater, &Updater::manualResult, this, [this](const QString &message) {
+        if (settingsDialog)
+            settingsDialog->showUpdateResult(message);
+    });
     applyTheme();
     updateRamInfo();
     updateAccountUi();
@@ -936,12 +956,16 @@ void Launcher::changeEvent(QEvent *event)
 
 void Launcher::updateAnimationState()
 {
-    // Animacje działają tylko, gdy okno jest widoczne — schowany lub
-    // zminimalizowany launcher nie zużywa CPU w trakcie gry.
-    const bool active = isVisible() && !isMinimized();
+    // Animacje działają tylko, gdy okno jest widoczne i gra nie działa —
+    // launcher nie podbiera CPU Minecraftowi.
+    const bool gameRunning =
+        minecraftProcess && minecraftProcess->state() != QProcess::NotRunning;
+    const bool active = isVisible() && !isMinimized() && !gameRunning;
     if (decorationTimer) {
-        if (active && !decorationTimer->isActive())
+        if (active && particles.isActive() && !decorationTimer->isActive()) {
+            particleClock.restart();
             decorationTimer->start();
+        }
         else if (!active)
             decorationTimer->stop();
     }
@@ -996,6 +1020,8 @@ void Launcher::loadSettings()
     const int savedTheme = settings.value("theme").toInt(-1);
     if (savedTheme >= 0 && savedTheme <= 3)
         theme = static_cast<Theme>(savedTheme);
+    look.read(settings.value("look").toObject());
+    autoUpdate = settings.value("autoUpdate").toBool(true);
 
     preferredVersion = settings.value("version").toString().trimmed();
     const QJsonArray savedRecentVersions =
@@ -1035,6 +1061,8 @@ void Launcher::saveSettings()
         {"closeAfterLaunch", closeAfterLaunchCheck->isChecked()},
         {"showSnapshots", showSnapshotsCheck->isChecked()},
         {"theme", static_cast<int>(theme)},
+        {"look", look.toJson()},
+        {"autoUpdate", autoUpdate},
         {"recentVersions", savedRecentVersions}
     };
     QSaveFile file(settingsFilePath);
@@ -1084,10 +1112,31 @@ void Launcher::setModpackPath(const QString &path)
 void Launcher::applyTheme()
 {
     const ThemePalette &colors = paletteFor(static_cast<int>(theme));
+    // Panele są lekko przezroczyste, żeby spod nich było widać tło
+    // i cząsteczki (krycie z zakładki Wygląd).
+    const auto translucent = [this](const QString &hex) {
+        const QColor c(hex);
+        return QString("rgba(%1, %2, %3, %4)")
+            .arg(c.red()).arg(c.green()).arg(c.blue())
+            .arg(look.panelOpacity / 100.0, 0, 'f', 2);
+    };
     const QString css = QStringLiteral(
         "QWidget#launcherWindow { color: @fg@; }"
         "QWidget { font-family: 'Segoe UI'; }"
-        "QLabel { background: transparent; }"
+        "QLabel { background: transparent; color: @fg@; }"
+        "QDialog#settingsDialog { background: @bg@; }"
+        "QTabWidget#settingsTabs::pane { background: @panelAlpha@; "
+        "border-top: 2px solid @edgeLight@; "
+        "border-left: 2px solid @edgeLight@; "
+        "border-bottom: 2px solid @edgeDark@; "
+        "border-right: 2px solid @edgeDark@; top: -2px; }"
+        "QTabBar::tab { color: @muted@; background: @input@; "
+        "font-family: '@pixelFont@'; font-size: 14px; "
+        "padding: 6px 16px 5px 16px; margin-right: 4px; "
+        "border: 2px solid @edgeDark@; border-bottom: 0; }"
+        "QTabBar::tab:selected { color: @accent@; background: @panel@; "
+        "border-color: @edgeLight@; }"
+        "QTabBar::tab:hover { color: @fg@; }"
         "QLabel#brand { color: @fg@; font-family: '@pixelFont@'; "
         "font-size: 25px; font-weight: 700; }"
         "QLabel#sectionTitle { color: @accent@; font-family: '@pixelFont@'; "
@@ -1117,12 +1166,12 @@ void Launcher::applyTheme()
         "background: @input@; border: 2px solid @edgeDark@; "
         "text-align: center; font: 10px Consolas; }"
         "QProgressBar#gameProgress::chunk { background: @accent@; }"
-        "QFrame#panel { background: @panel@; "
+        "QFrame#panel { background: @panelAlpha@; "
         "border-top: 2px solid @edgeLight@; "
         "border-left: 2px solid @edgeLight@; "
         "border-bottom: 2px solid @edgeDark@; "
         "border-right: 2px solid @edgeDark@; border-radius: 0; }"
-        "QFrame#statusPanel { background: @input@; "
+        "QFrame#statusPanel { background: @inputAlpha@; "
         "border-top: 2px solid @edgeDark@; "
         "border-left: 2px solid @edgeDark@; "
         "border-bottom: 2px solid @edgeLight@; "
@@ -1194,6 +1243,12 @@ void Launcher::applyTheme()
         "border-color: @edgeDark@; margin-top: 3px; "
         "border-bottom: 2px solid @edgeDark@; }"
         "QPushButton#secondaryButton { font-size: 11px; }"
+        "QPushButton#chip { padding: 3px 6px 2px 6px; font-size: 11px; "
+        "border-bottom-width: 4px; }"
+        "QPushButton#chip:pressed { margin-top: 2px; "
+        "border-bottom-width: 2px; }"
+        "QPushButton#chip:checked { color: @onAccent@; "
+        "background: @accent@; border-color: @accentDark@; }"
         "QPushButton#themeButton { min-width: 94px; font-size: 11px; "
         "font-family: '@pixelFont@'; }"
         "QPushButton#folderButton { padding: 4px 6px 3px 6px; "
@@ -1218,6 +1273,9 @@ void Launcher::applyTheme()
         "QPushButton#playButton:disabled { color: @muted@; "
         "background: @track@; border-color: @edgeDark@; margin-top: 5px; "
         "border-bottom: 2px solid @edgeDark@; }")
+        .replace("@panelAlpha@", translucent(colors.panel))
+        .replace("@inputAlpha@", translucent(colors.input))
+        .replace("@bg@", colors.background)
         .replace("@btnTop@", QColor(colors.panel).lighter(150).name())
         .replace("@btnBottom@", colors.panel)
         .replace("@btnHoverTop@", QColor(colors.panel).lighter(185).name())
@@ -1238,9 +1296,10 @@ void Launcher::applyTheme()
         .replace("@track@", colors.track);
     setStyleSheet(css);
 
-    auto *themeButton = findChild<QPushButton *>("themeButton");
-    if (themeButton)
-        themeButton->setText("Motyw: " + colors.name);
+    for (QPushButton *button : findChildren<QPushButton *>("themeButton")) {
+        if (button->property("isThemeButton").toBool())
+            button->setText("Motyw: " + colors.name);
+    }
 
     if (logoLabel) {
         const QByteArray svg = QStringLiteral(
@@ -1282,7 +1341,7 @@ void Launcher::applyTheme()
         trayIcon->setIcon(windowIcon());
 
     rebuildBackground();
-    update();
+    applyParticles();
 }
 
 void Launcher::rebuildBackground()
@@ -1295,93 +1354,10 @@ void Launcher::rebuildBackground()
     backgroundCache = QPixmap(size() * dpr);
     backgroundCache.setDevicePixelRatio(dpr);
     QPainter painter(&backgroundCache);
-    painter.fillRect(rect(), QColor(colors.background));
-
-    QColor tileColor(colors.accent);
-    tileColor.setAlpha(11);
-    QColor stone(colors.foreground);
-    stone.setAlpha(7);
-    for (int y = 0; y < height(); y += 16) {
-        for (int x = 0; x < width(); x += 16) {
-            const int tile = (x / 16) * 17 + (y / 16) * 31;
-            if (tile % 5 == 0) {
-                painter.fillRect(x + 2, y + 2, 4, 4, tileColor);
-                painter.fillRect(x + 8, y + 8, 2, 2, tileColor);
-            } else if (tile % 11 == 0) {
-                painter.fillRect(x + 3, y + 3, 9, 2, stone);
-                painter.fillRect(x + 3, y + 5, 2, 7, stone);
-                painter.fillRect(x + 10, y + 5, 2, 7, stone);
-            }
-        }
-    }
-
-    const QColor blockEdge(colors.edgeLight);
-    const QColor blockShade(colors.edgeDark);
-    const auto drawPixelFormation = [&](int x, int y, int size) {
-        QColor light = blockEdge;
-        light.setAlpha(24);
-        QColor shade = blockShade;
-        shade.setAlpha(36);
-        painter.fillRect(x + size, y, size, size, light);
-        painter.fillRect(x, y + size, size, size, light);
-        painter.fillRect(x + size, y + size, size, size, shade);
-        painter.fillRect(x + size * 2, y + size, size, size, shade);
-        painter.fillRect(x + size, y + size * 2, size, size, shade);
-    };
-    drawPixelFormation(width() / 2 - 40, 8, 6);
-    drawPixelFormation(width() - 180, 14, 5);
-    drawPixelFormation(2, height() / 3, 6);
-    drawPixelFormation(width() - 20, height() * 2 / 3, 5);
-
-    const int blockSize = 16;
-    const int ridgeBase = height() - 1;
-    QColor ridge(colors.accent);
-    ridge.setAlpha(13);
-    QColor ridgeShade(colors.edgeDark);
-    ridgeShade.setAlpha(38);
-    QColor ridgeEdge(colors.edgeLight);
-    ridgeEdge.setAlpha(60);
-    for (int column = 0; column <= width() / blockSize; ++column) {
-        const int pattern = (column * 7 + 3) % 9;
-        const int blocksHigh = pattern == 0 ? 3 : (pattern < 3 ? 2 : 1);
-        for (int block = 0; block < blocksHigh; ++block) {
-            const QRect tile(column * blockSize,
-                             ridgeBase - (block + 1) * blockSize,
-                             blockSize, blockSize);
-            painter.fillRect(tile, block == 0 ? ridge : ridgeShade);
-            painter.fillRect(tile.x(), tile.y(), tile.width(), 2, ridgeEdge);
-        }
-    }
-
-    QRadialGradient vignette(rect().center(),
-                            qMax(width(), height()) * 0.78);
-    vignette.setColorAt(0.0, QColor(0, 0, 0, 0));
-    vignette.setColorAt(1.0, QColor(0, 0, 0, 70));
-    painter.fillRect(rect(), vignette);
-}
-
-QRect Launcher::orbRect(int index, qreal phase) const
-{
-    // Orby unoszą się w marginesach i w szczelinie między kolumnami,
-    // żeby nie były zasłaniane przez panele.
-    struct Anchor
-    {
-        int column; // 0 = lewy margines, 1 = środek, 2 = prawy margines
-        qreal y;
-    };
-    static const Anchor anchors[OrbCount] = {
-        {0, 0.22}, {2, 0.18}, {2, 0.50}, {0, 0.60},
-        {1, 0.42}, {2, 0.80}, {0, 0.86}
-    };
-    const Anchor &anchor = anchors[index % OrbCount];
-    int x = 8;
-    if (anchor.column == 1)
-        x = width() / 2 - 3;
-    else if (anchor.column == 2)
-        x = width() - 15;
-    const qreal drift = qSin(phase + index * 0.9) * 9.0;
-    const int y = qRound(anchor.y * height() + drift);
-    return QRect(x, y + 1, 6, 9);
+    paintBackground(painter, size(), look.background,
+                    {QColor(colors.background), QColor(colors.accent),
+                     QColor(colors.foreground), QColor(colors.edgeLight),
+                     QColor(colors.edgeDark)});
 }
 
 void Launcher::paintEvent(QPaintEvent *event)
@@ -1398,29 +1374,68 @@ void Launcher::paintEvent(QPaintEvent *event)
                               QSizeF(event->rect().size()) *
                                   backgroundCache.devicePixelRatio()));
 
-    if (!decorationTimer)
-        return;
-    const ThemePalette &colors = paletteFor(static_cast<int>(theme));
-    QColor orb(colors.accent);
-    orb.setAlpha(72);
-    QColor highlight(colors.foreground);
-    highlight.setAlpha(95);
-    for (int i = 0; i < OrbCount; ++i) {
-        const QRect bounds = orbRect(i, decorationPhase);
-        if (!event->rect().intersects(bounds))
-            continue;
-        const int x = bounds.x();
-        const int y = bounds.y() - 1;
-        painter.fillRect(x, y + 3, 4, 6, orb);
-        painter.fillRect(x + 2, y + 1, 4, 9, orb);
-        painter.fillRect(x + 2, y + 2, 2, 2, highlight);
-    }
+    particles.paint(painter, event->rect());
 }
 
 void Launcher::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
     rebuildBackground();
+    applyParticles();
+}
+
+void Launcher::applyParticles()
+{
+    const ThemePalette &colors = paletteFor(static_cast<int>(theme));
+    particles.apply(look, QColor(colors.accent), size(),
+                    decorationTimer != nullptr);
+    update();
+    updateAnimationState();
+}
+
+void Launcher::openSettings()
+{
+    if (settingsDialog) {
+        settingsDialog->show();
+        settingsDialog->raise();
+        settingsDialog->activateWindow();
+        return;
+    }
+    QStringList themeNames;
+    for (int i = 0; i < 4; ++i)
+        themeNames.append(paletteFor(i).name);
+    auto *dialog = new SettingsDialog(look, static_cast<int>(theme), themeNames,
+                                      autoUpdate, pixelFontFamily, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    settingsDialog = dialog;
+    connect(dialog, &SettingsDialog::lookChanged, this, [this, dialog]() {
+        const LookSettings next = dialog->look();
+        const bool restyle = next.background != look.background ||
+                             next.panelOpacity != look.panelOpacity;
+        look = next;
+        if (restyle)
+            applyTheme();
+        else
+            applyParticles();
+        scheduleSettingsSave();
+    });
+    connect(dialog, &SettingsDialog::themeChanged, this, [this](int index) {
+        theme = static_cast<Theme>(qBound(0, index, 3));
+        applyTheme();
+        scheduleSettingsSave();
+    });
+    connect(dialog, &SettingsDialog::autoUpdateChanged, this, [this](bool on) {
+        autoUpdate = on;
+        updater->setAutoCheck(on);
+        scheduleSettingsSave();
+    });
+    connect(dialog, &SettingsDialog::checkUpdatesRequested,
+            updater, &Updater::checkNow);
+    connect(dialog, &SettingsDialog::openSettingsFolder, this, [this]() {
+        openFolder(QFileInfo(settingsFilePath).absolutePath(),
+                   "Folder ustawień");
+    });
+    dialog->show();
 }
 
 void Launcher::setStatus(const QString &message)
@@ -1892,6 +1907,7 @@ void Launcher::finishGameSession()
     updatePlayTime();
     updateScreenshotStrip();
     updateVersionInfo();
+    updateAnimationState();
 }
 
 void Launcher::launchMinecraft(const QString &program,
@@ -1934,6 +1950,7 @@ void Launcher::launchMinecraft(const QString &program,
             scheduleSettingsSave();
         }
         gameSessionTimer.start();
+        updateAnimationState();
         updatePlayTime();
         playTimeTimer->start();
         playButton->setText("Zamknij MC");

@@ -31,6 +31,14 @@ public:
     std::function<void()> beforeQuit;
 
     void start();
+    // Sprawdzenie na żądanie (przycisk w ustawieniach). Wynik przychodzi
+    // sygnałem manualResult, a gdy jest nowa wersja, rusza zwykła aktualizacja.
+    void checkNow();
+    // false = bez sprawdzania w tle (ręczne sprawdzanie dalej działa).
+    void setAutoCheck(bool enabled);
+
+signals:
+    void manualResult(const QString &message);
 
 private:
     QNetworkAccessManager *network;
@@ -46,6 +54,8 @@ private:
     QString newVersion;
     QString downloadedPath;
     bool busy = false;
+    bool manualCheck = false;
+    bool autoCheck = true;
 
     void check();
     void handleCheckReply(QNetworkReply *reply);
