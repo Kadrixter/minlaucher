@@ -1,5 +1,6 @@
 #include "microsoftauth.h"
 
+#include <QJsonDocument>
 #include <QJsonArray>
 #include <QNetworkReply>
 #include <QNetworkRequest>

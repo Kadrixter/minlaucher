@@ -43,7 +43,7 @@ jobs:
           if-no-files-found: error
 
   linux:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install build dependencies
@@ -62,7 +62,7 @@ jobs:
     # Wydanie powstaje, gdy instalator Windows jest gotowy (AppImage, jeśli się zbudował).
     if: always() && github.ref_type == 'tag' && needs.windows.result == 'success'
     needs: [windows, linux]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
         with:
