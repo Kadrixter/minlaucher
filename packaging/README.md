@@ -18,7 +18,7 @@ On an x86_64 Ubuntu or Debian computer, install the build dependencies:
 
 ```bash
 sudo apt update
-sudo apt install --yes build-essential cmake ninja-build qt6-base-dev qt6-svg-dev libgl1-mesa-dev curl file
+sudo apt install --yes build-essential cmake ninja-build qt6-base-dev libqt6svg6-dev libgl1-mesa-dev curl file
 ```
 
 Clone or copy this project to that computer, open a terminal in its project
