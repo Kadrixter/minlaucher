@@ -1,4 +1,4 @@
-#define MyAppName "Minlaucher"
+﻿#define MyAppName "Minlaucher"
 #ifndef MyAppVersion
   #define MyAppVersion "1.1.0"
 #endif
