@@ -25,7 +25,7 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Stage application
-        run: cmake --install build --config Release --prefix dist/windows
+        run: cmake --install build --config Release --prefix "${{ github.workspace }}/dist/windows"
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
       - name: Create Windows installer
