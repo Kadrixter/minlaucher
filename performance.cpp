@@ -22,7 +22,10 @@ QStringList jvmArguments(int javaMajorVersion)
         if (javaMajorVersion < 23)
             arguments << "-XX:+ZGenerational";
     } else if (javaMajorVersion >= 9) {
-        arguments << "-XX:+UseG1GC"
+        // G1NewSizePercent jest eksperymentalne: bez odblokowania (wcześniej
+        // na liście) Java 9-20 odmawia startu.
+        arguments << "-XX:+UnlockExperimentalVMOptions"
+                  << "-XX:+UseG1GC"
                   << "-XX:MaxGCPauseMillis=37"
                   << "-XX:+ParallelRefProcEnabled"
                   << "-XX:G1NewSizePercent=23"

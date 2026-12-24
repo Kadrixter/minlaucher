@@ -1,6 +1,6 @@
 
 cmake_minimum_required(VERSION 3.21)
-project(MiniLauncher VERSION 1.2.0 LANGUAGES CXX)
+project(MiniLauncher VERSION 1.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -24,6 +24,7 @@ qt_add_executable(MiniLauncher
     vanillainstaller.h
     vanillainstaller.cpp
     quicklaunch.cpp
+    javaruntime.cpp
     performance.h
     performance.cpp
     usermods.h

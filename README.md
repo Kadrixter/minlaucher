@@ -15,6 +15,7 @@ Minlaucher is a lightweight Minecraft: Java Edition launcher with Fabric support
 - **RAM allocation slider** with a safe limit calculated from the system's total and currently available memory
 - **Clean dark interface** with a minimal, distraction-free layout and chunky "press-in" buttons
 - **Quick launch**: once a setup has been fully verified, launches within the next 24 h only check that the files exist and start the game right away (full check: once a day, after a crash, after changing settings, or Shift+click on Play)
+- **Automatic Java install**: if the Java version required by the selected Minecraft is missing, the official Mojang runtime is downloaded in the background (with a progress bar) into the game folder, no admin needed
 - **Performance tuning**: ZGC / tuned G1 picked for the Java version, fixed heap size, compact object headers on Java 25, above-normal process priority and the high-performance GPU preference on Windows
 - **Modrinth modpacks (.mrpack)** with tracked files, so a new pack version replaces old mod files instead of duplicating them
 - **Add mods from file**: copies `.jar` mods into the `mods` folder and whitelists them, so pack and performance-mod updates never remove or overwrite them

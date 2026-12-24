@@ -133,6 +133,10 @@ private:
     bool usesNativeArchives = false;
     mutable int javaMajorVersion = 0;
     qint64 downloadedBytes = 0;
+    // Ustawione tylko przy pobieraniu Javy: postęp liczony w bajtach.
+    QString downloadLabel;
+    qint64 downloadTotalBytes = 0;
+    bool javaInstallAttempted = false;
     QElapsedTimer downloadClock;
     QElapsedTimer progressThrottle;
 
@@ -161,6 +165,11 @@ private:
     QString expandVariables(QString value,
                             const QString &classpath = QString()) const;
     QString javaExecutable(int requiredMajorVersion) const;
+    QString bundledJavaExecutable(int majorVersion) const;
+    void installJava(int majorVersion, std::function<void()> callback);
+    void downloadJavaFiles(int majorVersion,
+                           const QJsonObject &files,
+                           std::function<void()> callback);
     QString buildClasspath() const;
     QStringList requiredLibraryFiles(const QJsonObject &metadata) const;
     bool tryQuickLaunch();

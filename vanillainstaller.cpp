@@ -434,11 +434,10 @@ void VanillaInstaller::prepareVersion(const QJsonObject &metadata)
     versionMetadata = metadata;
     const int requiredJava = metadata.value("javaVersion").toObject()
                                  .value("majorVersion").toInt(8);
-    const QString java = javaExecutable(requiredJava);
-    if (java.isEmpty()) {
-        fail(QString("Ta wersja Minecrafta wymaga Javy %1 lub nowszej. "
-                     "Zainstaluj odpowiednią 64-bitową Javę i uruchom launcher ponownie.")
-                 .arg(requiredJava));
+    if (javaExecutable(requiredJava).isEmpty()) {
+        installJava(requiredJava, [this, metadata]() {
+            prepareVersion(metadata);
+        });
         return;
     }
 
@@ -841,8 +840,7 @@ void VanillaInstaller::runDownloads(
         finished();
         return;
     }
-    emit progressChanged(QString("Pobieranie plików: 0 / %1").arg(totalDownloads));
-    emit downloadProgressChanged(0, totalDownloads);
+    reportDownloadProgress(true);
     startPendingDownloads();
 }
 
@@ -991,6 +989,12 @@ void VanillaInstaller::fail(const QString &message)
 
 QString VanillaInstaller::javaExecutable(int requiredMajorVersion) const
 {
+    const QString bundled = bundledJavaExecutable(requiredMajorVersion);
+    if (!bundled.isEmpty()) {
+        javaMajorVersion = requiredMajorVersion;
+        return bundled;
+    }
+
     QStringList candidates;
     const QString javaHome = qEnvironmentVariable("JAVA_HOME");
     if (!javaHome.isEmpty()) {
@@ -1214,7 +1218,8 @@ void VanillaInstaller::finishInstallation()
                                  .value("majorVersion").toInt(8);
     const QString java = javaExecutable(requiredJava);
     if (java.isEmpty()) {
-        fail(QString("Nie znaleziono wymaganej Javy %1.").arg(requiredJava));
+        // Szybki start pomija prepareVersion(), a Java mogła zniknąć.
+        installJava(requiredJava, [this]() { finishInstallation(); });
         return;
     }
 
@@ -2027,6 +2032,24 @@ void VanillaInstaller::reportDownloadProgress(bool force)
         return;
     }
     progressThrottle.start();
+    if (downloadTotalBytes > 0) {
+        constexpr double Megabyte = 1024.0 * 1024.0;
+        emit downloadProgressChanged(
+            static_cast<int>(downloadedBytes * 1000 / downloadTotalBytes),
+            1000);
+        QString text = QString("%1: %2 / %3 MB")
+                           .arg(downloadLabel)
+                           .arg(downloadedBytes / Megabyte, 0, 'f', 1)
+                           .arg(downloadTotalBytes / Megabyte, 0, 'f', 1);
+        const qint64 elapsed = downloadClock.elapsed();
+        if (elapsed > 500) {
+            text += QString(" • %1 MB/s")
+                        .arg(downloadedBytes / Megabyte * 1000.0 / elapsed,
+                             0, 'f', 1);
+        }
+        emit progressChanged(text);
+        return;
+    }
     emit downloadProgressChanged(completedDownloads, totalDownloads);
     QString text = QString("Pobieranie plików: %1 / %2")
                        .arg(completedDownloads)
